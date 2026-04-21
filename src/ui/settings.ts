@@ -35,9 +35,11 @@ export function initSettings(state: GameState): void {
     rangeEl.value = String(Math.round(stateRef.backgroundTextOpacity * 100))
     rangeEl.addEventListener('input', (ev) => {
       const v = Number((ev.target as HTMLInputElement).value) / 100
-      if (stateRef) stateRef.backgroundTextOpacity = isFinite(v) ? v : 1.0
-      if (valueEl) valueEl.textContent = `${Math.round((stateRef.backgroundTextOpacity) * 100)}%`
-      try { window.localStorage.setItem(SETTINGS_KEY, String(stateRef.backgroundTextOpacity)) } catch {}
+      if (stateRef) {
+        stateRef.backgroundTextOpacity = isFinite(v) ? v : 1.0
+        if (valueEl) valueEl.textContent = `${Math.round(stateRef.backgroundTextOpacity * 100)}%`
+        try { window.localStorage.setItem(SETTINGS_KEY, String(stateRef.backgroundTextOpacity)) } catch {}
+      }
     })
   }
   if (valueEl && stateRef) valueEl.textContent = `${Math.round(stateRef.backgroundTextOpacity * 100)}%`
