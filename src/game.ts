@@ -1487,6 +1487,10 @@ function updatePlaying(state: GameState, dt: number): void {
   const lerpSpeed = 20;
   const umbrellaLineH = computeUmbrellaLineH(state.W);
   const handleAnchorOffset = umbrellaLineH * (UMBRELLA_CANOPY_LINES - 1 + UMBRELLA_HANDLE_LINES) + UMBRELLA_POINTER_Y_TRIM;
+  if (state.keysHeld.has('Shift')) {
+    state.pointerX = state.travelerX;
+    state.pointerY = state.travelerY + handleAnchorOffset;
+  }
   state.umbrellaX += (state.pointerX - state.umbrellaX) * Math.min(1, lerpSpeed * dt);
   state.umbrellaY += ((state.pointerY - handleAnchorOffset) - state.umbrellaY) * Math.min(1, lerpSpeed * dt);
   const halfVisibleUmbrellaW = computeUmbrellaHalfWidth(state);
@@ -1903,7 +1907,7 @@ export function handleKeyDown(state: GameState, key: string): void {
   }
   // Track movement keys during play
   if (state.phase === 'playing') {
-    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'a' || key === 'A' || key === 'd' || key === 'D') {
+    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'a' || key === 'A' || key === 'd' || key === 'D' || key === 'Shift') {
       state.keysHeld.add(key);
     }
   }
