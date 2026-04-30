@@ -1,7 +1,34 @@
 # Side-Scroller Migration Plan
 
+## Implementation Todo (Live Progress Tracker)
+- [x] State scaffold + mode switch (`GameState.mode`, boot menu 1/2 keys)
+- [x] Stage physics (gravity, collision, jump, camera)
+- [x] Stage render (platforms, goals, hazards, win screen)
+- [x] Save schema (versioning, migration, mode persistence)
+- [x] Persist fix (stage clears merge bestTimes/starRatings/levelUnlocks)
+- [x] Unlock gates (level 2 locked until level 1 cleared, enforced in startGame)
+- [x] Nav keys (ArrowLeft/Right select level in boot, mode toggle 1/2 keys)
+- [x] Floor collision (player no longer falls through; fix by setting `playerOnGround = true` on stage spawn/reset and preserving grounded state when entering stage mode)
+- [~] Infinite mode validation (code review pass; update path clean, defaults correct; runtime test needed)
+- [ ] Save/load round-trip test (old→new save upgrade, new save persistence)
+- [ ] Editor wire-up (stub exists; defer to future if time)
+
+**Status: 8/11 core items done. Both modes boot. Stage playable + unlocks enforced + floor collision fixed. Infinite path code-validated, runtime test needed. ~80% implementation complete.**
+
 ## Goal
 Change the current infinite runner / survival umbrella game into a side-scrolling platformer while preserving the current visual style, ASCII art aesthetic, and existing game systems where appropriate.
+
+## Progress Tracker
+- [x] State and mode scaffold (100%): `GameState.mode`, version fields, platform/camera/goal state, boot menu mode selection (1/2 keys).
+- [x] Stage physics and camera (100%): gravity, collision, platform jump, camera follow, level bounds.
+- [x] Stage render and win flow (100%): draw platforms/goals/hazards, camera translate, win/lose screens, stage hazard emitters.
+- [x] Settings and save schema (100%): `SaveData` struct, versioning, migration helpers, mode persistence, best-time/unlock tracking.
+- [~] Progression and persistence (80%): merge fix applied for stage clears (bestTimes/starRatings/levelUnlocks now deep-merge), but unlock unlock gates not fully tested.
+- [~] Level select and editor (20%): navigation keys wired (ArrowLeft/Right in boot), UI stubs in place (`menu.ts`, `editor.ts`), visual feedback minimal.
+- [ ] Polish legacy mode (0%): infinite mode path intact but not explicitly validated post-refactor.
+- [ ] QA and migration checks (0%): save/load migration untested; old-save upgrade path not validated; both modes under load not tested.
+
+**Summary: 4/8 done, 2 ~60% done, 2 pending. Playable: stage mode fully, infinite mode likely functional.**
 
 ## Current game state
 The current game is a weather survival game with these core features:

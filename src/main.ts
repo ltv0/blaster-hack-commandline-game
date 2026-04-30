@@ -29,6 +29,8 @@ import { initSettings, closeSettings } from './ui/settings.ts'
 import { buildStars, rebuildStars, drawStars, buildAsciiBackground, updateAsciiBackground, drawAsciiBackground, loadSkyText, getBackgroundHoverPosition, isBackgroundHoverActive, getBackgroundCellWidth, type BgOccluder, type BgRepulsor, type BgCircleObstacle, type BgInterval } from './rendering/background.ts'
 import { resumeAudio, handleAudioEvents } from './rendering/audio.ts'
 import { canvas, ctx, renderer, W, H, fnt, sz, setViewportSize } from './rendering/canvas.ts'
+import { loadSaveData } from './io.ts'
+import { getBootHelpLine, getModeLabel, getStageDetailsLine } from './menu.ts'
 
 let dpr = window.devicePixelRatio || 1
 const GROUND_Y_RATIO = 0.91
@@ -487,6 +489,52 @@ function drawBoot(s: GameState): void {
   renderer.drawText(ctx, 'Settings', labelFont, labelLH, settingsX + btnW / 2, btnY + btnH / 2, {
     color: COLORS.brightGreen, align: 'center', shadowColor: COLORS.brightGreen, shadowBlur: 8, verticalAlign: 'middle',
   });
+
+  const save = loadSaveData();
+  const modeLabel = getModeLabel(s.mode);
+  
+  // Mode selection buttons
+  const infiniteButtonX = Math.max(40, Math.min(W - 40, W * 0.25));
+  const infiniteButtonY = Math.round(H * 0.28);
+  const infiniteButtonW = 140;
+  const infiniteButtonH = 40;
+  const stageButtonX = Math.max(40, Math.min(W - 40, W * 0.75));
+  const stageButtonY = Math.round(H * 0.28);
+  const stageButtonW = 140;
+  const stageButtonH = 40;
+  
+  // Infinite runner button
+  ctx.save();
+  ctx.fillStyle = s.mode === 'infinite' ? 'rgba(108, 242, 128, 0.3)' : 'rgba(8, 12, 18, 0.92)';
+  ctx.fillRect(infiniteButtonX - infiniteButtonW / 2, infiniteButtonY, infiniteButtonW, infiniteButtonH);
+  ctx.strokeStyle = s.mode === 'infinite' ? 'rgba(108, 242, 128, 0.8)' : 'rgba(140, 255, 159, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(infiniteButtonX - infiniteButtonW / 2 + 1, infiniteButtonY + 1, infiniteButtonW - 2, infiniteButtonH - 2);
+  ctx.restore();
+  
+  // Stage button
+  ctx.save();
+  ctx.fillStyle = s.mode === 'stage' ? 'rgba(138, 233, 243, 0.3)' : 'rgba(8, 12, 18, 0.92)';
+  ctx.fillRect(stageButtonX - stageButtonW / 2, stageButtonY, stageButtonW, stageButtonH);
+  ctx.strokeStyle = s.mode === 'stage' ? 'rgba(138, 233, 243, 0.8)' : 'rgba(140, 255, 159, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(stageButtonX - stageButtonW / 2 + 1, stageButtonY + 1, stageButtonW - 2, stageButtonH - 2);
+  ctx.restore();
+  
+  const modeButtonLabelSize = Math.max(11, size - 2);
+  const modeButtonLabelFont = fnt(modeButtonLabelSize, 700);
+  const modeButtonLabelLH = Math.max(12, Math.min(infiniteButtonH - 6, Math.round(modeButtonLabelSize * 1.35)));
+  renderer.drawText(ctx, 'INFINITE', modeButtonLabelFont, modeButtonLabelLH, infiniteButtonX, infiniteButtonY + infiniteButtonH / 2, {
+    color: s.mode === 'infinite' ? COLORS.brightGreen : COLORS.cyan, align: 'center', shadowColor: COLORS.green, shadowBlur: 8, verticalAlign: 'middle',
+  });
+  renderer.drawText(ctx, 'STAGE', modeButtonLabelFont, modeButtonLabelLH, stageButtonX, stageButtonY + stageButtonH / 2, {
+    color: s.mode === 'stage' ? COLORS.brightGreen : COLORS.cyan, align: 'center', shadowColor: COLORS.cyan, shadowBlur: 8, verticalAlign: 'middle',
+  });
+  
+  renderer.drawText(ctx, `${getStageDetailsLine(W, H, s.selectedLevelIndex, save.progress.bestTime, save.progress.starRating)}`, fnt(Math.max(10, size - 4), 700), lh,
+    cx, btnY + btnH + 22, { color: COLORS.amber, align: 'center', alpha: 0.95 });
+  renderer.drawText(ctx, getBootHelpLine(), fnt(Math.max(10, size - 5), 700), lh,
+    cx, btnY + btnH + 44, { color: COLORS.cyan, align: 'center', alpha: 0.85 });
 
   renderer.drawText(ctx, 'BLASTER HACK COMMANDLINE GAME  //  v1.0', fnt(size - 3), lh,
     cx, H - 18, { color: COLORS.dim, align: 'center', alpha: 0.4 });
@@ -1601,9 +1649,10 @@ function drawPowerUpEffects(s: GameState): void {
     const label = s.shieldInvulnerabilityTimer > 0 ? 'SHIELD BROKEN' : 'SHIELD';
     const size = sz(W / 70, 10, 14);
     const yBob = Math.sin(s.elapsed * 6) * 6;
+    const cameraX = s.mode === 'stage' ? s.camera.x : 0;
     const shieldY = s.travelerY - size * 1.9 + yBob;
     const color = COLORS.cyan;
-    renderer.drawText(ctx, label, fnt(size, 700), size * 1.3, s.travelerX, shieldY, {
+    renderer.drawText(ctx, label, fnt(size, 700), size * 1.3, s.travelerX - cameraX, shieldY, {
       color: color,
       shadowColor: color,
       shadowBlur: 14,
@@ -1627,7 +1676,8 @@ function drawPowerUpEffects(s: GameState): void {
     }
     const arrow = nearest.x >= s.travelerX ? '=> FIND' : 'FIND <=';
     const ay = s.travelerY - 42;
-    renderer.drawText(ctx, arrow, fnt(sz(W / 80, 9, 13), 700), sz(W / 80, 9, 13) * 1.2, s.travelerX, ay, {
+    const cameraX = s.mode === 'stage' ? s.camera.x : 0;
+    renderer.drawText(ctx, arrow, fnt(sz(W / 80, 9, 13), 700), sz(W / 80, 9, 13) * 1.2, s.travelerX - cameraX, ay, {
       color: COLORS.brightAmber,
       shadowColor: COLORS.brightAmber,
       shadowBlur: 10,
@@ -1636,7 +1686,80 @@ function drawPowerUpEffects(s: GameState): void {
     });
   }
 
+    function drawStagePlatform(platform: GameState['platforms'][number]): void {
+      const color = platform.color ?? COLORS.groundLine;
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.globalAlpha = platform.kind === 'hazard' ? 0.9 : 1;
+      ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
+      ctx.restore();
+
+      if (platform.kind === 'cloud') {
+        renderer.drawText(ctx, '~~~', fnt(12, 700), 14, platform.x + platform.w / 2, platform.y + platform.h / 2, {
+          color: COLORS.cyan,
+          align: 'center',
+          verticalAlign: 'middle',
+          alpha: 0.8,
+        });
+      }
+      if (platform.kind === 'hazard') {
+        renderer.drawText(ctx, '^^^', fnt(12, 700), 14, platform.x + platform.w / 2, platform.y + platform.h / 2, {
+          color: COLORS.red,
+          align: 'center',
+          verticalAlign: 'middle',
+          alpha: 0.95,
+        });
+      }
+    }
+
+    function drawStageWorld(s: GameState): void {
+      const cameraX = Math.max(s.camera.bounds.minX, Math.min(s.camera.bounds.maxX, s.camera.x));
+      drawStars(s);
+      drawAsciiBackground(
+        s.bgStarOffset * 0.3,
+        0.15 * s.backgroundTextOpacity,
+        '#8bc98b',
+        buildBackgroundRepulsors(s),
+        buildBackgroundOccluders(s),
+        buildBackgroundCircleObstacles(s),
+        true,
+        true,
+        getCloudFieldBlockedIntervalsForBand,
+        sampleCloudFieldWarpPush,
+      );
+
+      ctx.save();
+      ctx.translate(-cameraX, 0);
+      for (const platform of s.platforms) drawStagePlatform(platform);
+      renderer.drawText(ctx, 'EXIT', fnt(18, 700), 20, s.goal.x + s.goal.width / 2, s.goal.y - 16, {
+        color: s.goal.color ?? COLORS.cyan,
+        align: 'center',
+        shadowColor: COLORS.cyan,
+        shadowBlur: 12,
+      });
+      drawClouds(s);
+      drawPowerUpPickups(s);
+      drawHazards(s);
+      drawScorePopups(s);
+      drawParticles(s);
+      drawHeartExplosions(s);
+      drawTraveler(s);
+      drawUmbrella(s);
+      drawUmbrellaSlides(s);
+      ctx.restore();
+
+      drawPowerUpEffects(s);
+      drawHUD(s);
+      drawLevelUpBanner(s);
+      drawScanlines(0.08);
+    }
+
   if (hasText) {
+      if (s.mode === 'stage') {
+        drawStageWorld(s);
+        if (s.phase === 'won') drawWin(s);
+        return;
+      }
     const label = s.powerUpText;
     const size = sz(W / 60, 10, 16);
     const alpha = Math.max(0.35, Math.min(1, s.powerUpTextTimer));
@@ -1645,6 +1768,45 @@ function drawPowerUpEffects(s: GameState): void {
     
     // Measure text to create appropriately sized background box
     const textWidth = renderer.measureWidth(label, fnt(size, 700));
+
+  function drawWin(s: GameState): void {
+    ctx.fillStyle = '#060c14';
+    ctx.globalAlpha = 0.86;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+
+    const cx = W / 2;
+    const boxW = Math.min(620, W - 40);
+    const boxH = Math.min(260, H - 40);
+    const boxX = Math.round(cx - boxW / 2);
+    const boxY = Math.round(H / 2 - boxH / 2);
+    ctx.save();
+    ctx.fillStyle = 'rgba(6,12,20,0.92)';
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = 'rgba(108, 242, 128, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX + 1, boxY + 1, boxW - 2, boxH - 2);
+    ctx.restore();
+
+    renderer.drawText(ctx, '[ STAGE CLEAR ]', fnt(sz(W / 42, 16, 24), 700), 28, cx, boxY + 54, {
+      color: COLORS.brightGreen,
+      shadowColor: COLORS.green,
+      shadowBlur: 18,
+      align: 'center',
+    });
+    renderer.drawText(ctx, `TIME: ${Math.floor(s.elapsed)}s   SCORE: ${s.score}`, fnt(sz(W / 55, 12, 16), 700), 20, cx, boxY + 110, {
+      color: COLORS.amber,
+      align: 'center',
+    });
+    renderer.drawText(ctx, '> PRESS R / ENTER TO RESTART', fnt(sz(W / 60, 11, 15), 700), 18, cx, boxY + 170, {
+      color: COLORS.cyan,
+      align: 'center',
+    });
+    renderer.drawText(ctx, '> ESC TO MAIN MENU', fnt(sz(W / 60, 11, 15), 700), 18, cx, boxY + 195, {
+      color: COLORS.cyan,
+      align: 'center',
+    });
+  }
     const boxPadding = size * 0.6;
     const boxWidth = textWidth + boxPadding * 2;
     const boxHeight = size * 2;
@@ -2080,7 +2242,10 @@ function drawHUD(s: GameState): void {
     ctx.restore();
   }
 
-  renderer.drawText(ctx, `SCORE: ${String(s.score).padStart(6, '0')}`, fb, size + 2, scoreX, textY, {
+  const scoreLabel = s.mode === 'stage'
+    ? `TIME: ${String(Math.floor(s.elapsed)).padStart(3, '0')}s`
+    : `SCORE: ${String(s.score).padStart(6, '0')}`;
+  renderer.drawText(ctx, scoreLabel, fb, size + 2, scoreX, textY, {
     color: COLORS.green, shadowColor: COLORS.green, shadowBlur: 8,
   });
 
@@ -2102,21 +2267,25 @@ function drawHUD(s: GameState): void {
     color: hpColor, shadowColor: hpColor, shadowBlur: s.hp <= 2 ? 8 : 0, alpha: hpAlpha,
   });
 
-  const lvl  = `LVL:${s.difficultyLevel + 1}  ${String(Math.floor(s.elapsed)).padStart(3, '0')}s`;
+  const lvl  = s.mode === 'stage'
+    ? `GOAL:${Math.max(0, Math.ceil((s.goal.x - s.travelerX) / 10))}m` 
+    : `LVL:${s.difficultyLevel + 1}  ${String(Math.floor(s.elapsed)).padStart(3, '0')}s`;
   const lvlW = renderer.measureWidth(lvl, f);
   renderer.drawText(ctx, lvl, f, size + 2, W - pad - lvlW, textY, { color: COLORS.red, shadowColor: COLORS.red, shadowBlur: 10 });
 
-  const windStrength = Math.round(Math.abs(s.windX));
-  const windArrow = windStrength < 8 ? '<>' : s.windX >= 0 ? '>>>' : '<<<';
-  const windText = `WIND:${windArrow} ${windStrength}`;
-  const windColor = windStrength < 12 ? COLORS.dim : windStrength < 45 ? COLORS.cyan : COLORS.brightAmber;
-  const windW = renderer.measureWidth(windText, fnt(size - 1, 700));
-  renderer.drawText(ctx, windText, fnt(size - 1, 700), size + 2, W - pad - windW, textY + size + 2, {
-    color: windColor,
-    shadowColor: windColor,
-    shadowBlur: windStrength > 20 ? 8 : 0,
-    alpha: 0.95,
-  });
+  if (s.mode === 'infinite') {
+    const windStrength = Math.round(Math.abs(s.windX));
+    const windArrow = windStrength < 8 ? '<>' : s.windX >= 0 ? '>>>' : '<<<';
+    const windText = `WIND:${windArrow} ${windStrength}`;
+    const windColor = windStrength < 12 ? COLORS.dim : windStrength < 45 ? COLORS.cyan : COLORS.brightAmber;
+    const windW = renderer.measureWidth(windText, fnt(size - 1, 700));
+    renderer.drawText(ctx, windText, fnt(size - 1, 700), size + 2, W - pad - windW, textY + size + 2, {
+      color: windColor,
+      shadowColor: windColor,
+      shadowBlur: windStrength > 20 ? 8 : 0,
+      alpha: 0.95,
+    });
+  }
 
   drawPowerUpCommandLine(s, size, textY + size + 2, pad);
 }
@@ -2150,16 +2319,20 @@ function drawGameOver(s: GameState): void {
   const promptSize = Math.max(10, bodySize);
   const lh = Math.round(bodySize + (compact ? 7 : 8));
 
-  const statsText = compact
-    ? `SURVIVED: ${Math.floor(s.elapsed)}s\nLEVEL REACHED: ${s.difficultyLevel + 1}`
-    : `SURVIVED: ${Math.floor(s.elapsed)}s   LEVEL REACHED: ${s.difficultyLevel + 1}`;
+  const statsText = s.mode === 'stage'
+    ? (compact
+      ? `TIME: ${Math.floor(s.elapsed)}s\nGOAL MISSED`
+      : `TIME: ${Math.floor(s.elapsed)}s   GOAL MISSED`)
+    : (compact
+      ? `SURVIVED: ${Math.floor(s.elapsed)}s\nLEVEL REACHED: ${s.difficultyLevel + 1}`
+      : `SURVIVED: ${Math.floor(s.elapsed)}s   LEVEL REACHED: ${s.difficultyLevel + 1}`);
   const promptText = boxW < 380
     ? '> Press R / ENTER\n> or tap to restart\n> ESC MAIN MENU'
     : compact
       ? '> Press R / ENTER\n> tap to restart\n> ESC MAIN MENU'
       : '> Press R / ENTER / tap to restart / ESC MAIN MENU';
 
-  const titleBlock = renderer.getBlock('[ PROCESS KILLED ]', fnt(titleSize, 700), lh, innerW);
+  const titleBlock = renderer.getBlock(s.mode === 'stage' ? '[ STAGE FAILED ]' : '[ PROCESS KILLED ]', fnt(titleSize, 700), lh, innerW);
   const scoreBlock = renderer.getBlock(`FINAL SCORE: ${s.score}`, fnt(bodySize, 700), lh, innerW);
   const bestBlock = renderer.getBlock(`LOCAL BEST: ${s.bestScore}`, fnt(metaSize, 700), lh, innerW);
   const statsBlock = renderer.getBlock(statsText, fnt(metaSize), lh, innerW);
@@ -2180,7 +2353,7 @@ function drawGameOver(s: GameState): void {
   let y = Math.round(boxY + Math.max(16, (boxH - totalHeight) / 2));
 
   renderer.drawBlock(ctx, titleBlock, cx, y, {
-    color: COLORS.red,
+    color: s.mode === 'stage' ? COLORS.brightAmber : COLORS.red,
     shadowColor: COLORS.brightRed,
     shadowBlur: 22,
     align: 'center',

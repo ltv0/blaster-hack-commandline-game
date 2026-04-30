@@ -8,6 +8,8 @@ import {
 } from './power-ups.ts';
 import { CAT_GLYPH, DOG_GLYPH, HAZARD_GLYPHS, TRAVELER_SPRITES, UMBRELLA_CANOPY, UMBRELLA_FOOT, UMBRELLA_HANDLE_LINES } from './assets.ts';
 import { loadSkyText } from './rendering/background.ts';
+import { buildIntroLevel, getStageCatalog } from './level.ts';
+import { loadSaveData, updateSaveProgress, type SaveData } from './io.ts';
 
 export { powerUpLabel } from './power-ups.ts';
 export { CAT_GLYPH, DOG_GLYPH, HAZARD_GLYPHS } from './assets.ts';
@@ -26,23 +28,12 @@ const hazardPool: Hazard[] = [];
 const particlePool: Particle[] = [];
 
 function readLocalBestScore(): number {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return 0;
-  try {
-    const raw = window.localStorage.getItem(HIGH_SCORE_STORAGE_KEY);
-    const parsed = raw ? Number(raw) : 0;
-    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-  } catch {
-    return 0;
-  }
+  return Math.max(0, Math.floor(loadSaveData().progress.bestScore || 0));
 }
 
 function writeLocalBestScore(score: number): void {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
-  try {
-    window.localStorage.setItem(HIGH_SCORE_STORAGE_KEY, String(Math.max(0, Math.floor(score))));
-  } catch {
-    // Ignore storage failures in private mode / blocked storage environments.
-  }
+  const bestScore = Math.max(0, Math.floor(score));
+  updateSaveProgress({ bestScore });
 }
 
 function syncLocalBestScore(state: Pick<GameState, 'score' | 'bestScore'>): number {
@@ -126,6 +117,22 @@ function normalizeTravelerSelection(state: GameState): void {
   }
 }
 
+function clampSelectedLevelIndex(state: GameState): number {
+  const catalog = getStageCatalog(state.W, state.H);
+  return Math.max(0, Math.min(catalog.length - 1, state.selectedLevelIndex));
+}
+
+function isLevelUnlocked(state: GameState): boolean {
+  if (state.mode !== 'stage') return true;
+  const catalog = getStageCatalog(state.W, state.H);
+  const levelIndex = clampSelectedLevelIndex(state);
+  const level = catalog[levelIndex];
+  if (!level) return false;
+  const save = loadSaveData();
+  const unlockMap = save.progress.levelUnlocks;
+  return unlockMap[level.metadata.name] === true;
+}
+
 function cycleTravelerSelection(state: GameState, direction: -1 | 1): void {
   const unlocked = getUnlockedTravelerIndices(state.bestScore);
   const current = unlocked.indexOf(state.travelerSpriteIndex);
@@ -187,7 +194,7 @@ function releaseParticle(particle: Particle): void {
   particlePool.push(particle);
 }
 
-export type GamePhase = 'boot' | 'cosmetics' | 'playing' | 'dead';
+export type GamePhase = 'boot' | 'cosmetics' | 'playing' | 'dead' | 'won';
 
 export interface Hazard {
   id: number;
@@ -290,6 +297,41 @@ export interface Cloud {
   emitPoints: Array<{ dx: number; dy: number; pType?: 'rain' | 'snow' | 'hail' | 'purpleRain' }>;
 }
 
+export type GameMode = 'infinite' | 'stage';
+
+export interface Platform {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: 'solid' | 'floating' | 'wall' | 'moving' | 'cloud' | 'hazard';
+  style?: string;
+  color?: string;
+  properties?: Record<string, unknown>;
+}
+
+export interface LevelGoal {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  type: string;
+  color?: string;
+}
+
+export interface CameraState {
+  x: number;
+  targetX: number;
+  scrollSpeed: number;
+  bounds: { minX: number; maxX: number; minY?: number; maxY?: number };
+}
+
+export interface LevelState {
+  width: number;
+  height: number;
+  theme?: string;
+}
+
 export type AudioEvent =
   | { kind: 'block'; hazardType: 'rain' | 'snow' | 'hail' | 'purpleRain' }
   | { kind: 'hit' }
@@ -299,6 +341,9 @@ export type AudioEvent =
 
 export interface GameState {
   phase: GamePhase;
+  mode: GameMode;
+  saveVersion: number;
+  schemaVersion: number;
   W: number;
   H: number;
   hudBarHeight: number;
@@ -308,6 +353,8 @@ export interface GameState {
   bootLineIndex: number;
   promptBlink: boolean;
   promptBlinkTimer: number;
+  playerOnGround: boolean;
+  jumpBuffered: boolean;
   travelerX: number;
   travelerY: number;
   travelerBaseY: number;   // ground-level Y (travelerY rests here when not jumping)
@@ -324,6 +371,12 @@ export interface GameState {
   _umbrellaActualY?: number;
   umbrellaW: number;
   umbrellaH: number;
+  platforms: Platform[];
+  camera: CameraState;
+  goal: LevelGoal;
+  level: LevelState;
+  selectedLevelIndex: number;
+  editorState?: LevelEditorState;
   clouds: Cloud[];
   cloudIdCounter: number;
   hazards: Hazard[];
@@ -454,8 +507,13 @@ const SCORE_POPUP_MIN_DISTANCE_Y = 18;
 export function createInitialState(W: number, H: number): GameState {
   const travelerSize = Math.max(14, Math.min(22, W / 40));
   const baseY = Math.round(H * GROUND_Y_RATIO) - travelerSize * 2.95;
+  const introLevel = buildIntroLevel(W, H);
+  const save = loadSaveData();
   return {
     phase: 'boot',
+    mode: save.settings.mode,
+    saveVersion: 1,
+    schemaVersion: 1,
     W, H,
     hudBarHeight: computeLegacyHudBarHeight(W, H),
 
@@ -465,6 +523,8 @@ export function createInitialState(W: number, H: number): GameState {
     bootLineIndex: 0,
     promptBlink: true,
     promptBlinkTimer: 0,
+    playerOnGround: true,
+    jumpBuffered: false,
 
     travelerX: W * 0.38,
     travelerY: baseY,
@@ -482,6 +542,21 @@ export function createInitialState(W: number, H: number): GameState {
     umbrellaVY: 0,
     umbrellaW: computeUmbrellaW(W),
     umbrellaH: 14,
+
+    platforms: introLevel.platforms,
+    camera: {
+      x: 0,
+      targetX: 0,
+      scrollSpeed: 0,
+      bounds: { minX: 0, maxX: Math.max(0, introLevel.metadata.width - W) },
+    },
+    goal: introLevel.goal,
+    level: {
+      width: introLevel.metadata.width,
+      height: introLevel.metadata.height,
+      theme: introLevel.metadata.theme,
+    },
+    selectedLevelIndex: save.progress.selectedLevelIndex ?? 0,
 
     clouds: [],
     cloudIdCounter: 0,
@@ -513,7 +588,7 @@ export function createInitialState(W: number, H: number): GameState {
     backgroundTextOpacity: 1.0,
 
     score: 0,
-    bestScore: readLocalBestScore(),
+    bestScore: Math.max(readLocalBestScore(), save.progress.bestScore),
     scoreTimer: 0,
     combo: 0,
     comboTimer: 0,
@@ -681,6 +756,264 @@ function updateWind(state: GameState, dt: number): void {
   const desiredWind = state.windTargetX + gustBoost;
   const responsiveness = 1.8 + Math.min(0.9, state.difficultyLevel * 0.05);
   state.windX += (desiredWind - state.windX) * Math.min(1, responsiveness * dt);
+}
+
+function isHeld(state: GameState, ...keys: string[]): boolean {
+  for (const key of keys) {
+    if (state.keysHeld.has(key)) return true;
+  }
+  return false;
+}
+
+function getTravelerBody(state: GameState): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const width = Math.max(24, Math.round(state.W / 20));
+  const height = Math.max(42, Math.round(state.W / 11));
+  return {
+    left: state.travelerX - width / 2,
+    top: state.travelerY,
+    right: state.travelerX + width / 2,
+    bottom: state.travelerY + height,
+    width,
+    height,
+  };
+}
+
+function rectsOverlap(a: { left: number; top: number; right: number; bottom: number }, b: { left: number; top: number; right: number; bottom: number }): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+function resetStagePlayer(state: GameState): void {
+  const catalog = getStageCatalog(state.W, state.H);
+  const selected = catalog[clampSelectedLevelIndex(state)] ?? buildIntroLevel(state.W, state.H);
+  const start = selected.player;
+  state.platforms = selected.platforms;
+  state.goal = selected.goal;
+  state.level = {
+    width: selected.metadata.width,
+    height: selected.metadata.height,
+    theme: selected.metadata.theme,
+  };
+  state.travelerX = start.startX;
+  state.travelerY = start.startY;
+  state.travelerVX = 0;
+  state.travelerVY = 0;
+  state.playerOnGround = true;
+  state.jumpBuffered = false;
+  state.camera.x = 0;
+  state.camera.targetX = 0;
+  state.camera.scrollSpeed = 0;
+}
+
+function endStage(state: GameState, won: boolean): void {
+  state.phase = won ? 'won' : 'dead';
+  state.levelUpText = won ? '// STAGE CLEAR //' : '// STAGE FAILED //';
+  state.levelUpTimer = 2.5;
+  state.audioEvents.push({ kind: won ? 'levelup' : 'death' });
+  if (won) {
+    const catalog = getStageCatalog(state.W, state.H);
+    const current = catalog[clampSelectedLevelIndex(state)] ?? catalog[0]!;
+    const bestTime = Math.max(0, Math.floor(state.elapsed));
+    const starRating = bestTime <= 60 ? 3 : bestTime <= 90 ? 2 : 1;
+    const nextIndex = Math.min(catalog.length - 1, clampSelectedLevelIndex(state) + 1);
+    const nextUnlocks: Record<string, boolean> = {};
+    for (let i = 0; i < catalog.length; i++) {
+      const level = catalog[i]!;
+      nextUnlocks[level.metadata.name] = i <= nextIndex;
+    }
+    updateSaveProgress({
+      bestTime,
+      starRating,
+      selectedLevelIndex: clampSelectedLevelIndex(state),
+      bestTimes: { [current.metadata.name]: bestTime },
+      starRatings: { [current.metadata.name]: starRating },
+      levelUnlocks: nextUnlocks,
+    } as Partial<SaveData['progress']>);
+  }
+}
+
+function spawnStageHazard(state: GameState, x: number, y: number, type: Hazard['type']): void {
+  const hazard = acquireHazard(state.hazardIdCounter++);
+  hazard.x = x;
+  hazard.y = y;
+  hazard.prevX = x;
+  hazard.prevY = y;
+  hazard.vx = 0;
+  hazard.vy = type === 'hail' ? 280 : type === 'snow' ? 140 : 220;
+  hazard.type = type;
+  hazard.glyph = type === 'hail' ? '*' : type === 'snow' ? '+' : '|';
+  hazard.blocked = false;
+  hazard.size = type === 'hail' ? 1.2 : 1;
+  state.hazards.push(hazard);
+}
+
+function updateStageHazards(state: GameState, dt: number): void {
+  for (const platform of state.platforms) {
+    if (platform.kind !== 'cloud') continue;
+    const props = platform.properties ?? (platform.properties = {});
+    const weather = props.weatherType === 'hail' ? 'hail' : props.weatherType === 'snow' ? 'snow' : 'rain';
+    const interval = typeof props.emitInterval === 'number' && props.emitInterval > 0 ? props.emitInterval : 1.4;
+    const timer = typeof props.stageTimer === 'number' ? props.stageTimer + dt : dt;
+    props.stageTimer = timer;
+    if (timer < interval) continue;
+    props.stageTimer = 0;
+    spawnStageHazard(state, platform.x + platform.w * 0.5, platform.y + platform.h, weather as Hazard['type']);
+  }
+
+  let writeIndex = 0;
+  for (let i = 0; i < state.hazards.length; i++) {
+    const h = state.hazards[i]!;
+    h.prevX = h.x;
+    h.prevY = h.y;
+    h.y += h.vy * dt;
+    h.x += h.vx * dt;
+
+    const player = getTravelerBody(state);
+    const hazardRect = { left: h.x - 8, top: h.y - 8, right: h.x + 8, bottom: h.y + 8 };
+    if (rectsOverlap(player, hazardRect)) {
+      endStage(state, false);
+      releaseHazard(h);
+      return;
+    }
+
+    if (h.y > state.level.height + 64) {
+      releaseHazard(h);
+      continue;
+    }
+
+    state.hazards[writeIndex++] = h;
+  }
+  state.hazards.length = writeIndex;
+}
+
+function updateStagePlaying(state: GameState, dt: number): void {
+  state.elapsed += dt;
+  updatePowerUpTimers(state, dt);
+  updatePowerUpPickups(state, dt, powerUpRuntime);
+
+  const moveLeft = isHeld(state, 'ArrowLeft', 'a', 'A');
+  const moveRight = isHeld(state, 'ArrowRight', 'd', 'D');
+  const wantsJump = state.jumpBuffered || isHeld(state, 'ArrowUp', 'w', 'W', ' ');
+
+  const body = getTravelerBody(state);
+  const prev = { left: body.left, top: body.top, right: body.right, bottom: body.bottom };
+
+  const accel = 1100;
+  const maxSpeed = 260 + Math.min(120, state.elapsed * 2);
+  const gravity = 1800;
+  const friction = 1200;
+
+  if (moveLeft) state.travelerVX -= accel * dt;
+  if (moveRight) state.travelerVX += accel * dt;
+  if (!moveLeft && !moveRight) {
+    const frictionDelta = friction * dt;
+    if (Math.abs(state.travelerVX) <= frictionDelta) state.travelerVX = 0;
+    else state.travelerVX += state.travelerVX > 0 ? -frictionDelta : frictionDelta;
+  }
+  state.travelerVX = clamp(state.travelerVX, -maxSpeed, maxSpeed);
+
+  if (wantsJump && state.playerOnGround) {
+    state.travelerVY = -660;
+    state.playerOnGround = false;
+    state.jumpBuffered = false;
+  }
+
+  state.travelerVY += gravity * dt;
+  state.travelerX += state.travelerVX * dt;
+  state.travelerY += state.travelerVY * dt;
+
+  body.left = state.travelerX - body.width / 2;
+  body.right = state.travelerX + body.width / 2;
+  body.top = state.travelerY;
+  body.bottom = state.travelerY + body.height;
+
+  state.playerOnGround = false;
+  for (const platform of state.platforms) {
+    const platformRect = { left: platform.x, top: platform.y, right: platform.x + platform.w, bottom: platform.y + platform.h };
+    if (!rectsOverlap(body, platformRect)) continue;
+
+    if (platform.kind === 'hazard') {
+      endStage(state, false);
+      return;
+    }
+
+    const prevBottom = prev.bottom;
+    const prevTop = prev.top;
+    const prevLeft = prev.left;
+    const prevRight = prev.right;
+
+    if (prevBottom <= platformRect.top && body.bottom >= platformRect.top) {
+      state.travelerY = platformRect.top - body.height;
+      state.travelerVY = 0;
+      state.playerOnGround = true;
+      body.top = state.travelerY;
+      body.bottom = state.travelerY + body.height;
+      continue;
+    }
+
+    if (prevTop >= platformRect.bottom && body.top <= platformRect.bottom) {
+      state.travelerY = platformRect.bottom;
+      state.travelerVY = Math.max(0, state.travelerVY);
+      body.top = state.travelerY;
+      body.bottom = state.travelerY + body.height;
+      continue;
+    }
+
+    if (prevRight <= platformRect.left && body.right >= platformRect.left) {
+      state.travelerX = platformRect.left - body.width / 2;
+      state.travelerVX = 0;
+      body.left = state.travelerX - body.width / 2;
+      body.right = state.travelerX + body.width / 2;
+      continue;
+    }
+
+    if (prevLeft >= platformRect.right && body.left <= platformRect.right) {
+      state.travelerX = platformRect.right + body.width / 2;
+      state.travelerVX = 0;
+      body.left = state.travelerX - body.width / 2;
+      body.right = state.travelerX + body.width / 2;
+    }
+  }
+
+  state.camera.targetX = clamp(state.travelerX - state.W * 0.38, state.camera.bounds.minX, state.camera.bounds.maxX);
+  state.camera.scrollSpeed = state.camera.targetX - state.camera.x;
+  state.camera.x += state.camera.scrollSpeed * Math.min(1, 7 * dt);
+
+  if (state.travelerY > state.level.height + 220) {
+    endStage(state, false);
+    return;
+  }
+
+  updateStageHazards(state, dt);
+
+  const goal = state.goal;
+  const playerCenterX = state.travelerX;
+  const playerCenterY = state.travelerY + body.height * 0.5;
+  if (playerCenterX >= goal.x && playerCenterX <= goal.x + goal.width && playerCenterY >= goal.y && playerCenterY <= goal.y + goal.height) {
+    endStage(state, true);
+    return;
+  }
+
+  state.scoreTimer += dt;
+  if (state.scoreTimer >= 1) {
+    state.scoreTimer -= 1;
+    state.score += 20;
+  }
+  if (state.combo > 0) {
+    state.comboTimer += dt;
+    if (state.comboTimer > 3.5) {
+      state.combo = 0;
+      state.comboTimer = 0;
+    }
+  }
+
+  if (state.hitCooldown > 0) state.hitCooldown -= dt;
+  if (state.deathFlash > 0) state.deathFlash -= dt;
+  updateParticles(state, dt);
+  updateGroundSnow(state, dt);
+  updateScorePopups(state, dt);
+  updateUmbrellaSlides(state, dt);
+  updateHeartExplosions(state, dt);
+  state.bestScore = syncLocalBestScore(state);
 }
 
 // ─── Cloud helpers ────────────────────────────────────────────────────────────
@@ -1335,6 +1668,7 @@ export function update(state: GameState, dt: number): void {
   if (state.phase === 'boot') { updateBoot(state, dt); return; }
     if (state.phase === 'cosmetics') { return; }
   if (state.phase === 'dead') { updateDead(state, dt); return; }
+  if (state.phase === 'won') { updateWon(state, dt); return; }
   updatePlaying(state, dt);
 }
 
@@ -1366,6 +1700,14 @@ function updateDead(state: GameState, dt: number): void {
   updateUmbrellaSlides(state, dt);
 }
 
+function updateWon(state: GameState, dt: number): void {
+  state.levelUpTimer = Math.max(0, state.levelUpTimer - dt);
+  updateParticles(state, dt);
+  updateScorePopups(state, dt);
+  updateUmbrellaSlides(state, dt);
+  updateHeartExplosions(state, dt);
+}
+
 function updatePlaying(state: GameState, dt: number): void {
     // Global hazards array validation/repair at start of frame
     if (!Array.isArray(state.hazards) || typeof state.hazards.length !== 'number' || state.hazards.length < 0 || !Number.isFinite(state.hazards.length) || !Number.isSafeInteger(state.hazards.length)) {
@@ -1375,6 +1717,10 @@ function updatePlaying(state: GameState, dt: number): void {
       }
       state.hazards = [];
     }
+  if (state.mode === 'stage') {
+    updateStagePlaying(state, dt);
+    return;
+  }
   state.elapsed += dt;
   updatePowerUpTimers(state, dt);
 
@@ -1886,6 +2232,19 @@ export function handleKeyDown(state: GameState, key: string): void {
     return;
   }
   if (state.phase === 'boot' && state.bootDone) {
+    if (key === '1') {
+      state.mode = 'infinite';
+      return;
+    }
+    if (key === '2') {
+      state.mode = 'stage';
+      return;
+    }
+    if (state.mode === 'stage' && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      const catalog = getStageCatalog(state.W, state.H);
+      state.selectedLevelIndex = Math.max(0, Math.min(catalog.length - 1, state.selectedLevelIndex + (key === 'ArrowRight' ? 1 : -1)));
+      return;
+    }
     if (key === 'Enter' || key === ' ') startGame(state);
     if (key === 'c' || key === 'C') {
       state.phase = 'cosmetics';
@@ -1902,13 +2261,16 @@ export function handleKeyDown(state: GameState, key: string): void {
       returnToBootMenu(state);
     }
   }
-  if (state.phase === 'dead') {
+  if (state.phase === 'dead' || state.phase === 'won') {
     if (key === 'r' || key === 'R' || key === 'Enter' || key === ' ') restartGame(state);
   }
   // Track movement keys during play
   if (state.phase === 'playing') {
-    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'a' || key === 'A' || key === 'd' || key === 'D' || key === 'Shift') {
+    if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'a' || key === 'A' || key === 'd' || key === 'D' || key === 'w' || key === 'W' || key === ' ' || key === 'Shift') {
       state.keysHeld.add(key);
+    }
+    if (state.mode === 'stage' && (key === 'ArrowUp' || key === 'w' || key === 'W' || key === ' ')) {
+      state.jumpBuffered = true;
     }
   }
 }
@@ -1925,6 +2287,28 @@ export function handlePointerMove(state: GameState, x: number, y: number): void 
 }
 
 export function handlePointerDown(state: GameState, x: number, y: number): void {
+  if (state.phase === 'boot' && state.bootDone) {
+    // Check for infinite runner button click
+    const infiniteButtonX = Math.max(40, Math.min(state.W - 40, state.W * 0.25));
+    const infiniteButtonY = Math.round(state.H * 0.28);
+    const infiniteButtonW = 140;
+    const infiniteButtonH = 40;
+    if (x >= infiniteButtonX - infiniteButtonW / 2 && x <= infiniteButtonX + infiniteButtonW / 2 &&
+        y >= infiniteButtonY && y <= infiniteButtonY + infiniteButtonH) {
+      state.mode = 'infinite';
+      return;
+    }
+    // Check for stage button click
+    const stageButtonX = Math.max(40, Math.min(state.W - 40, state.W * 0.75));
+    const stageButtonY = Math.round(state.H * 0.28);
+    const stageButtonW = 140;
+    const stageButtonH = 40;
+    if (x >= stageButtonX - stageButtonW / 2 && x <= stageButtonX + stageButtonW / 2 &&
+        y >= stageButtonY && y <= stageButtonY + stageButtonH) {
+      state.mode = 'stage';
+      return;
+    }
+  }
   if (state.phase === 'playing') {
     const menuButton = getHudMenuButtonBounds(state);
     if (menuButton && x >= menuButton.x && x <= menuButton.x + menuButton.w && y >= menuButton.y && y <= menuButton.y + menuButton.h) {
@@ -1945,9 +2329,15 @@ export function handlePointerUp(state: GameState): void {
 }
 
 function startGame(state: GameState): void {
+  // Prevent starting locked levels in stage mode
+  if (state.mode === 'stage' && !isLevelUnlocked(state)) {
+    return;
+  }
   state.phase = 'playing';
   state.umbrellaVY = 0;
   state._umbrellaActualY = state.umbrellaY;
+  state.jumpBuffered = false;
+  if (state.mode === 'stage') resetStagePlayer(state);
   scheduleWindShift(state, true);
   if (typeof window !== 'undefined' && typeof (window as any).initParticleSystem === 'function') {
     (window as any).initParticleSystem(state);
@@ -1968,6 +2358,8 @@ function restartGame(state: GameState): void {
   const fresh = createInitialState(W, H);
   fresh.phase = 'playing';
   fresh.bootDone = true;
+  fresh.mode = state.mode;
+  fresh.selectedLevelIndex = state.selectedLevelIndex;
   fresh.travelerSpriteIndex = state.travelerSpriteIndex;
   fresh.keysHeld = state.keysHeld; // preserve live key state across restart
   fresh.keysHeld.clear();
